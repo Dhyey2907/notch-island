@@ -42,6 +42,14 @@ fn is_installed_exe(exe: &Path) -> bool {
         .any(|dir| dir.to_string_lossy().eq_ignore_ascii_case(&parent_str))
 }
 
+/// This personal build lives outside the official install dirs but may still own
+/// the startup entry. It never rewrites the official copy's shortcuts.
+#[cfg(windows)]
+fn is_custom_build(exe: &Path) -> bool {
+    exe.to_string_lossy()
+        .eq_ignore_ascii_case(r"C:\dev\gili-app\gili.exe")
+}
+
 #[cfg(windows)]
 fn read_desired_autostart_from_disk() -> bool {
     let Some(appdata) = std::env::var_os("APPDATA") else {
@@ -406,7 +414,7 @@ fn sync_autostart_registration_inner(enabled: bool, allow_dev_fallback: bool) {
 
     let target_exe = current_exe
         .as_ref()
-        .filter(|p| is_installed_exe(p))
+        .filter(|p| is_installed_exe(p) || is_custom_build(p))
         .cloned()
         .or_else(|| {
             std::env::var("LOCALAPPDATA")
@@ -505,11 +513,12 @@ pub fn spawn_install_repair() {
     append_startup_log(&format!("start v{} from '{}'", env!("CARGO_PKG_VERSION"), exe.display()));
 
     let is_installed = is_installed_exe(&exe) || crate::store_license::is_packaged_msix();
+    let is_custom = is_custom_build(&exe);
     std::thread::spawn(move || {
-        if !cfg!(debug_assertions) && is_installed {
+        if !cfg!(debug_assertions) && (is_installed || is_custom) {
             let want_autostart = read_desired_autostart_from_disk();
             sync_autostart_registration_inner(want_autostart, false);
-            if !crate::store_license::is_packaged_msix() {
+            if is_installed && !crate::store_license::is_packaged_msix() {
                 repair_shortcuts(&exe);
             }
         }

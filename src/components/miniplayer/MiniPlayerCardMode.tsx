@@ -4,6 +4,7 @@ import { MediaPayload, LyricsPayload } from "../../services/mediaLyricsStore";
 import { useLyricsSync, BASE_LYRICS_OFFSET } from "./lyricsSync";
 import { MiniPlayerEqualizer } from "./MiniPlayerEqualizer";
 import { MiniPlayerProgressBar } from "./MiniPlayerProgressBar";
+import { MiniPlayerTransport } from "./MiniPlayerTransport";
 import { MediaThumbnail } from "../ui/MediaThumbnail";
 import { ScrollingText } from "../ui/ScrollingText";
 import { WordFillLyricsLine, usePrefersReducedMotion } from "../ui/WordFillLyricsLine";
@@ -414,6 +415,11 @@ export const MiniPlayerCardMode: React.FC<MiniPlayerCardModeProps> = ({
             {media?.title ? "Lirik tidak tersedia" : "Menunggu pemutaran musik..."}
           </div>
         )}
+      </div>
+
+      {/* Previous / Play-Pause / Next */}
+      <div className="flex justify-center shrink-0">
+        <MiniPlayerTransport variant="card" isPlaying={isPlaying} isDisabled={!media?.title} />
       </div>
 
       {/* Bottom: Interactive Adjustable Music Progress Bar */}

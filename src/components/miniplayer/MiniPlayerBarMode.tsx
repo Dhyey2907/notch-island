@@ -9,7 +9,7 @@ import {
   sanitizeLyricText,
 } from "./lyricsLayout";
 import { BarLyricSlot } from "./BarLyricSlot";
-import { MiniPlayerEqualizer } from "./MiniPlayerEqualizer";
+import { MiniPlayerTransport } from "./MiniPlayerTransport";
 import { MiniPlayerProgressBar } from "./MiniPlayerProgressBar";
 import { MediaThumbnail } from "../ui/MediaThumbnail";
 import { ScrollingText } from "../ui/ScrollingText";
@@ -30,7 +30,7 @@ export interface MiniPlayerBarModeProps {
 }
 
 const BAR_WIDTH = 440;
-const LYRIC_SLOT_WIDTH = 304;
+const LYRIC_SLOT_WIDTH = 236;
 
 export const MiniPlayerBarMode: React.FC<MiniPlayerBarModeProps> = ({
   media,
@@ -275,8 +275,8 @@ export const MiniPlayerBarMode: React.FC<MiniPlayerBarModeProps> = ({
           />
         </div>
 
-        {/* Right: Equalizer 5 bars (Blue #3B9DF8) */}
-        <MiniPlayerEqualizer isPlaying={isPlaying} />
+        {/* Right: Previous / Play-Pause / Next */}
+        <MiniPlayerTransport variant="bar" isPlaying={isPlaying} isDisabled={!media?.title} />
       </div>
 
       {/* Bottom: Interactive Adjustable Progress Bar */}

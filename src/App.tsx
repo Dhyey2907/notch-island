@@ -1827,6 +1827,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     if (!currentTab) return -1;
     return availableTabs.indexOf(currentTab);
   }, [currentTab, availableTabs]);
+  const canLoopTabs = currentTabIndex >= 0 && availableTabs.length > 1;
 
   const lastActiveTabRef = useRef<ExpandedTab>((() => {
     try {
@@ -2336,8 +2337,9 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     const cur = currentTabRef.current;
     const tabs = availableTabsRef.current;
     const idx = cur ? tabs.indexOf(cur) : -1;
-    if (idx > 0) {
-      goToTabRef.current(tabs[idx - 1], -1);
+    // Wraps around: previous on the first panel goes to the last.
+    if (idx >= 0 && tabs.length > 1) {
+      goToTabRef.current(tabs[(idx - 1 + tabs.length) % tabs.length], -1);
     }
   }, []);
 
@@ -2345,8 +2347,9 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     const cur = currentTabRef.current;
     const tabs = availableTabsRef.current;
     const idx = cur ? tabs.indexOf(cur) : -1;
-    if (idx >= 0 && idx < tabs.length - 1) {
-      goToTabRef.current(tabs[idx + 1], 1);
+    // Wraps around: next on the last panel goes back to the first.
+    if (idx >= 0 && tabs.length > 1) {
+      goToTabRef.current(tabs[(idx + 1) % tabs.length], 1);
     }
   }, []);
 
@@ -6714,8 +6717,8 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
                 >
                   <PanelFrame
                     title={panelTitle}
-                    hasPrev={currentTab === "settings" || isSubPage || (currentTab === "drop_shelf" && isShelfSettingsOpen) ? true : currentTabIndex > 0}
-                    hasNext={currentTab === "settings" || isSubPage || (currentTab === "drop_shelf" && isShelfSettingsOpen) ? false : currentTabIndex < availableTabs.length - 1}
+                    hasPrev={currentTab === "settings" || isSubPage || (currentTab === "drop_shelf" && isShelfSettingsOpen) ? true : canLoopTabs}
+                    hasNext={currentTab === "settings" || isSubPage || (currentTab === "drop_shelf" && isShelfSettingsOpen) ? false : canLoopTabs}
                     onPrev={handlePanelPrev}
                     onNext={handleNextTab}
                     prevTooltip={currentTab === "settings" || isSubPage || (currentTab === "drop_shelf" && isShelfSettingsOpen) ? t("nav_back") : t("nav_prev")}
@@ -6797,7 +6800,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
                               <AiChatPanel
                                 onPrevTab={handlePrevTab}
                                 onNextTab={handleNextTab}
-                                hasNext={currentTabIndex >= 0 && currentTabIndex < availableTabs.length - 1}
+                                hasNext={canLoopTabs}
                                 optLanguage={optLanguage}
                                 handoff={aiChatHandoff}
                                 onConsumeHandoff={() => setAiChatHandoff(null)}
@@ -7023,8 +7026,8 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
                                 }}
                                 optLanguage={optLanguage}
                                 isLightMode={isLightMode}
-                                hasPrev={currentTabIndex > 0}
-                                hasNext={currentTabIndex < availableTabs.length - 1}
+                                hasPrev={canLoopTabs}
+                                hasNext={canLoopTabs}
                                 onPrev={handlePrevTab}
                                 onNext={handleNextTab}
                                 onToggleSettings={handleToggleSettings}

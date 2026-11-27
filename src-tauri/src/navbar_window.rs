@@ -2451,6 +2451,73 @@ pub fn close_window_by_hwnd(hwnd: isize) {
     crate::backdrop_blur::invalidate_all_backdrops();
 }
 
+/// Processes that "End task" must never kill. Their windows are closed normally instead
+/// (terminating explorer.exe or the shared UWP frame host would take much more with it).
+fn can_end_task(pid: u32, process_name: &str) -> bool {
+    !process_name.eq_ignore_ascii_case("ApplicationFrameHost.exe")
+        && !is_system_shell_process(process_name)
+        && crate::tray_apps::can_close_tray_app(pid, process_name)
+}
+
+/// The process that owns the app behind a window. UWP windows belong to
+/// ApplicationFrameHost, so look through to the hosted CoreWindow.
+unsafe fn end_task_target_pid(hwnd: HWND) -> Option<u32> {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
+
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == 0 {
+        return None;
+    }
+    let (name, _) = query_process_image(pid);
+    if !name.eq_ignore_ascii_case("ApplicationFrameHost.exe") {
+        return Some(pid);
+    }
+    let core = FindWindowExW(
+        hwnd,
+        HWND::default(),
+        windows::core::w!("Windows.UI.Core.CoreWindow"),
+        None,
+    )
+    .ok()?;
+    let mut child_pid = 0u32;
+    GetWindowThreadProcessId(core, Some(&mut child_pid));
+    (child_pid != 0 && child_pid != pid).then_some(child_pid)
+}
+
+/// Force-quits the apps behind these windows immediately, with no confirmation.
+#[tauri::command]
+pub fn end_task_by_hwnds(hwnds: Vec<isize>) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+
+    // Resolve every process before killing any, since windows vanish as processes exit.
+    let mut pids = std::collections::HashSet::new();
+    let mut close_only = Vec::new();
+    for hwnd in hwnds {
+        let target = unsafe { end_task_target_pid(HWND(hwnd as *mut _)) };
+        match target {
+            Some(pid) if can_end_task(pid, &unsafe { query_process_image(pid) }.0) => {
+                pids.insert(pid);
+            }
+            _ => close_only.push(hwnd),
+        }
+    }
+
+    for pid in pids {
+        // Fails harmlessly for elevated (administrator) apps.
+        if let Ok(handle) = unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) } {
+            let _ = unsafe { TerminateProcess(handle, 1) };
+            let _ = unsafe { CloseHandle(handle) };
+        }
+    }
+    for hwnd in close_only {
+        close_window_by_hwnd(hwnd);
+    }
+    request_overlap_recheck();
+    crate::backdrop_blur::invalidate_all_backdrops();
+}
+
 #[derive(serde::Serialize, Clone, Debug)]
 pub struct RunningAppInfo {
     pub hwnd: isize,

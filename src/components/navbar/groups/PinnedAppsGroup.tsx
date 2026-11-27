@@ -944,6 +944,15 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
                   });
                   setRunningWindows((prev) => prev.filter((w) => !closedSet.has(w.hwnd)));
                 }}
+                onEndTask={() => {
+                  const targetHwnds = (app.windows || [])
+                    .map((w) => w.hwnd)
+                    .concat(app.hwnd ? [app.hwnd] : [])
+                    .filter(Boolean);
+                  invoke("end_task_by_hwnds", { hwnds: targetHwnds }).finally(() => {
+                    window.dispatchEvent(new CustomEvent("gili_sync_running_windows"));
+                  });
+                }}
                 onCloseMenu={() => setContextMenuAppId(null)}
               />
             )}

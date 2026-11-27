@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { ExternalLink, Pin, PinOff, X } from "lucide-react";
+import { ExternalLink, OctagonX, Pin, PinOff, X } from "lucide-react";
 import { NavbarPosition } from "../../../types/navbar";
 import { useNavbarPopupHit } from "../../../services/navbarPopupService";
 import type { NavbarAppItem } from "./PinnedAppsGroup";
@@ -14,6 +14,7 @@ interface AppContextMenuProps {
   onNewWindow: () => void;
   onTogglePin: () => void;
   onCloseAllWindows: () => void;
+  onEndTask: () => void;
   onCloseMenu: () => void;
 }
 
@@ -25,6 +26,7 @@ export const AppContextMenu: React.FC<AppContextMenuProps> = ({
   onNewWindow,
   onTogglePin,
   onCloseAllWindows,
+  onEndTask,
   onCloseMenu,
 }) => {
   const lang = useTaskbarLang();
@@ -181,6 +183,21 @@ export const AppContextMenu: React.FC<AppContextMenuProps> = ({
                 ? `${tx(lang, "Close all windows", "Tutup semua jendela")} (${app.windows.length})`
                 : tx(lang, "Close window", "Tutup jendela")}
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onEndTask();
+              onCloseMenu();
+            }}
+            className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[9px] text-[11.5px] transition-colors cursor-pointer text-left ${
+              isLightMode
+                ? "text-red-600 hover:text-red-700 hover:bg-red-500/10"
+                : "text-red-400 hover:text-red-300 hover:bg-red-500/15"
+            }`}
+          >
+            <OctagonX size={13.5} className="shrink-0" />
+            <span>{tx(lang, "End task", "Akhiri tugas")}</span>
           </button>
         </>
       )}

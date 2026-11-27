@@ -5085,6 +5085,7 @@ pub fn run() {
             window_preview::sync_window_previews,
             window_preview::clear_window_previews,
             navbar_window::close_window_by_hwnd,
+            navbar_window::end_task_by_hwnds,
             navbar_window::get_desktop_luminance,
             navbar_window::check_navbar_window_overlap,
             windows_pinned_apps::get_windows_pinned_apps,

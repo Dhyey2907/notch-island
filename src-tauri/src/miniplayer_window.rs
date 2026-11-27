@@ -277,6 +277,28 @@ fn is_point_in_rounded_rect(
     (dx * dx + dy * dy) <= (r * r)
 }
 
+/// Clickable area of the previous / play / next buttons (logical px).
+/// Mirrors the layout of MiniPlayerTransport.tsx.
+fn is_point_in_transport(
+    mode: &str,
+    rel_x: f64,
+    rel_y: f64,
+    shell_left: f64,
+    shell_w: f64,
+    win_h_logical: f64,
+) -> bool {
+    let from_bottom = win_h_logical - rel_y;
+    if mode == "card" {
+        // Centred row above the progress bar.
+        let center_x = shell_left + shell_w / 2.0;
+        (rel_x - center_x).abs() <= 68.0 && (20.0..=54.0).contains(&from_bottom)
+    } else {
+        // Right end of the media row.
+        let right = shell_left + shell_w;
+        (right - 108.0..=right - 12.0).contains(&rel_x) && (30.0..=62.0).contains(&from_bottom)
+    }
+}
+
 fn compute_cursor_hover_state(
     mode: &str,
     rel_x: f64,
@@ -323,9 +345,12 @@ fn compute_cursor_hover_state(
     let in_bottom_progress =
         in_window && rel_y >= (win_h_logical - bottom_progress_height) && rel_y <= win_h_logical;
 
+    let in_transport = in_window
+        && is_point_in_transport(mode, rel_x, rel_y, shell_left, shell_w, win_h_logical);
+
     MiniplayerCursorHoverPayload {
         in_window,
-        in_toolbar: in_top_toolbar || in_bottom_progress,
+        in_toolbar: in_top_toolbar || in_bottom_progress || in_transport,
         is_anchored_right: is_right_half,
     }
 }
