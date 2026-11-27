@@ -61,11 +61,8 @@ import {
 const TabsManagerView = React.lazy(() =>
   import("./TabsManagerView").then((m) => ({ default: m.TabsManagerView }))
 );
-const SupportView = React.lazy(() =>
-  import("./SupportView").then((m) => ({ default: m.SupportView }))
-);
-const AboutView = React.lazy(() =>
-  import("./AboutView").then((m) => ({ default: m.AboutView }))
+const UpdateLogView = React.lazy(() =>
+  import("./UpdateLogView").then((m) => ({ default: m.UpdateLogView }))
 );
 const NavbarSettingsTab = React.lazy(() =>
   import("./navbar/NavbarSettingsTab").then((m) => ({ default: m.NavbarSettingsTab }))
@@ -1768,16 +1765,8 @@ export const SettingsWindowApp: React.FC = () => {
                   )}
 
                   {activeSection === "about" && (
-                    <AboutView
+                    <UpdateLogView
                       appVersion={currentAppVersion}
-                      optLanguage={optLanguage}
-                      isLightMode={isLightMode}
-                    />
-                  )}
-
-                  {activeSection === "support" && (
-                    <SupportView
-                      optLanguage={optLanguage}
                       isLightMode={isLightMode}
                     />
                   )}

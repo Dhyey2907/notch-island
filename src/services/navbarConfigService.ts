@@ -278,6 +278,8 @@ export function normalizeNavbarConfig(raw: unknown): NavbarConfig {
       typeof r.windowPreviews === "boolean" ? r.windowPreviews : DEFAULT_NAVBAR_CONFIG.windowPreviews,
     magnify: typeof r.magnify === "boolean" ? r.magnify : DEFAULT_NAVBAR_CONFIG.magnify,
     appLabels: typeof r.appLabels === "boolean" ? r.appLabels : DEFAULT_NAVBAR_CONFIG.appLabels,
+    reserveSpace:
+      typeof r.reserveSpace === "boolean" ? r.reserveSpace : DEFAULT_NAVBAR_CONFIG.reserveSpace,
     clock24h: typeof r.clock24h === "boolean" ? r.clock24h : DEFAULT_NAVBAR_CONFIG.clock24h,
     hideWindowsTaskbar:
       typeof r.hideWindowsTaskbar === "boolean"

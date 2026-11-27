@@ -5064,6 +5064,7 @@ pub fn run() {
             navbar_window::unregister_navbar_popup,
             navbar_window::set_navbar_backdrop_hidden,
             navbar_window::set_navbar_auto_hide_state,
+            navbar_window::set_navbar_reserve_space,
             navbar_window::set_navbar_focusable,
             navbar_window::sync_navbar_bounds,
             navbar_window::trigger_start_menu,

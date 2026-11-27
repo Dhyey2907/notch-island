@@ -116,6 +116,15 @@ export const NavbarBehaviorCard: React.FC<NavbarBehaviorCardProps> = ({
       {/* Toggle Rows */}
       <div className="flex flex-col">
         {renderToggleRow(
+          isId ? "Paskan Aplikasi dengan Taskbar" : "Fit Apps to Taskbar",
+          isId
+            ? "Jendela yang di-maximize berhenti di tepi dock, gak ketutupan. Gak berlaku saat Auto-Hide aktif."
+            : "Maximized apps stop at the dock's edge instead of going behind it. Not used while Auto-Hide is on.",
+          config.reserveSpace,
+          () => onChange({ reserveSpace: !config.reserveSpace })
+        )}
+
+        {renderToggleRow(
           isId ? "Sembunyikan Otomatis (Auto-Hide)" : "Auto-Hide Dock",
           isId
             ? "Dock bakal ngumpet otomatis, muncul lagi pas kursor lo mepet ke pinggir layar"

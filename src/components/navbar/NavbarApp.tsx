@@ -418,6 +418,13 @@ export const NavbarApp: React.FC = () => {
     }).catch(() => { });
   }, [config.autoHide, isEffectiveAutoHide, isDockVisible]);
 
+  // Reserve screen space so apps fit around the dock (never while it auto-hides)
+  useEffect(() => {
+    invoke("set_navbar_reserve_space", {
+      enabled: config.reserveSpace && !config.autoHide,
+    }).catch(() => { });
+  }, [config.reserveSpace, config.autoHide]);
+
   useEffect(() => {
     invoke("set_navbar_backdrop_hidden", {
       hidden: !config.enabled || shouldSlideOut || isFullscreenCovered,

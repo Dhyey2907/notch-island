@@ -15,7 +15,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_RBUTTON, VK_RWIN, VK_SHIFT,
     VK_SNAPSHOT,
 };
-use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_REMOVE, APPBARDATA};
+use windows::Win32::UI::Shell::{
+    SHAppBarMessage, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE,
+    ABM_SETPOS, APPBARDATA,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
     GetLayeredWindowAttributes, GetTopWindow, GetWindow, GetWindowLongW, GetWindowPlacement,
@@ -31,7 +34,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 static NAVBAR_ENABLED: AtomicBool = AtomicBool::new(false);
 static NAVBAR_WINDOW_READY: AtomicBool = AtomicBool::new(false);
 static NAVBAR_LIFECYCLE_GEN: AtomicU64 = AtomicU64::new(0);
-static APPBAR_REGISTERED: AtomicBool = AtomicBool::new(false);
 static NAVBAR_WATCHER_STARTED: Once = Once::new();
 static NAVBAR_CREATING: AtomicBool = AtomicBool::new(false);
 static LAST_EXTERNAL_FG_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -101,6 +103,7 @@ pub struct NavbarHitGeometry {
     pub auto_hide: bool,
     pub auto_hide_enabled: bool,
     pub is_dock_hidden: bool,
+    pub reserve_space: bool,
     pub scale_factor: f64,
     pub mon_rect: (i32, i32, i32, i32),
 }
@@ -116,6 +119,7 @@ impl Default for NavbarHitGeometry {
             auto_hide: false,
             auto_hide_enabled: false,
             is_dock_hidden: false,
+            reserve_space: false,
             scale_factor: 1.0,
             mon_rect: (0, 0, 0, 0),
         }
@@ -253,9 +257,21 @@ pub fn get_navbar_dock_geometry() -> NavbarHitGeometry {
     map.get("navbar").cloned().unwrap_or_default()
 }
 
-/// Deregisters any registered AppBar so the navbar purely overlays on top of windows ("menimpa saja").
+/// Space reserved per navbar window: (edge, thickness, monitor rect, Windows taskbar hidden).
+type AppbarKey = (u32, i32, (i32, i32, i32, i32), bool);
+static APPBARS: OnceLock<Mutex<HashMap<isize, AppbarKey>>> = OnceLock::new();
+
+fn appbars() -> std::sync::MutexGuard<'static, HashMap<isize, AppbarKey>> {
+    APPBARS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Deregisters this window's AppBar, so the navbar overlays on top of windows again.
 pub fn remove_appbar_if_registered(hwnd: HWND) {
-    if APPBAR_REGISTERED.swap(false, Ordering::SeqCst) {
+    let was_registered = appbars().remove(&(hwnd.0 as isize)).is_some();
+    if was_registered {
         unsafe {
             let mut abd = APPBARDATA {
                 cbSize: std::mem::size_of::<APPBARDATA>() as u32,
@@ -264,6 +280,84 @@ pub fn remove_appbar_if_registered(hwnd: HWND) {
             };
             let _ = SHAppBarMessage(ABM_REMOVE, &mut abd);
         }
+    }
+}
+
+/// Reserves the dock's strip of the screen as a Windows AppBar, so maximized apps
+/// stop at its edge instead of running underneath it. Windows releases the space
+/// by itself if Gili exits or crashes.
+fn apply_appbar_reservation(hwnd: HWND, geom: &NavbarHitGeometry) {
+    let (ml, mt, mr, mb) = geom.mon_rect;
+    if !geom.reserve_space || geom.auto_hide_enabled || mr <= ml || mb <= mt {
+        remove_appbar_if_registered(hwnd);
+        return;
+    }
+
+    let thickness_css = match geom.position.as_str() {
+        "left" | "right" => geom.dock_width,
+        _ => geom.dock_height,
+    };
+    let gap_css = if geom.is_anchored { 0.0 } else { geom.distance_from_edge };
+    let thickness = ((thickness_css + gap_css) * geom.scale_factor).round() as i32;
+    let edge = match geom.position.as_str() {
+        "left" => ABE_LEFT,
+        "top" => ABE_TOP,
+        "right" => ABE_RIGHT,
+        _ => ABE_BOTTOM,
+    };
+    let key: AppbarKey = (
+        edge,
+        thickness,
+        geom.mon_rect,
+        crate::taskbar_manager::get_windows_taskbar_hidden(),
+    );
+    let previous = appbars().get(&(hwnd.0 as isize)).copied();
+    // Unchanged: skip, or the work area notification would loop back here.
+    if previous == Some(key) {
+        return;
+    }
+
+    let mut abd = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        hWnd: hwnd,
+        uEdge: edge,
+        rc: RECT {
+            left: ml,
+            top: mt,
+            right: mr,
+            bottom: mb,
+        },
+        ..Default::default()
+    };
+    // Recorded before the shell calls, which can re-enter through window messages.
+    appbars().insert(hwnd.0 as isize, key);
+    unsafe {
+        if previous.is_none() {
+            let _ = SHAppBarMessage(ABM_NEW, &mut abd);
+        }
+        // QUERYPOS trims the strip by whatever other bars already occupy this edge.
+        let _ = SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        match edge {
+            ABE_LEFT => abd.rc.right = (ml + thickness).max(abd.rc.left),
+            ABE_TOP => abd.rc.bottom = (mt + thickness).max(abd.rc.top),
+            ABE_RIGHT => abd.rc.left = (mr - thickness).min(abd.rc.right),
+            _ => abd.rc.top = (mb - thickness).min(abd.rc.bottom),
+        }
+        let _ = SHAppBarMessage(ABM_SETPOS, &mut abd);
+    }
+}
+
+#[tauri::command]
+pub fn set_navbar_reserve_space(window: tauri::WebviewWindow, enabled: bool) {
+    let geom = {
+        let mut map = hit_geoms().lock().unwrap_or_else(|e| e.into_inner());
+        let g = map.entry(window.label().to_string()).or_default();
+        g.reserve_space = enabled;
+        g.clone()
+    };
+    #[cfg(windows)]
+    if let Ok(raw_hwnd) = window.hwnd() {
+        apply_appbar_reservation(HWND(raw_hwnd.0), &geom);
     }
 }
 
@@ -2233,7 +2327,7 @@ pub fn sync_navbar_bounds(
                 set_window_last_rect(&label, (phys_x, phys_y, phys_w, phys_h));
                 request_overlap_recheck();
             }
-            remove_appbar_if_registered(hwnd);
+            apply_appbar_reservation(hwnd, &geom_snapshot);
 
             let dock_rect = compute_dock_visual_phys_rect(
                 phys_x,
@@ -3479,6 +3573,7 @@ mod preview_probe_tests {
             auto_hide: true,
             auto_hide_enabled: true,
             is_dock_hidden: true,
+            reserve_space: false,
             scale_factor: 1.0,
             mon_rect: (0, 0, 1920, 1080),
         };

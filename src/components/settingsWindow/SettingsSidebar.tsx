@@ -8,10 +8,9 @@ import {
   Bell,
   Keyboard,
   ShieldCheck,
-  Heart,
   Search,
   X,
-  Info,
+  History,
   PanelBottom,
   LayoutDashboard,
 } from "lucide-react";
@@ -29,8 +28,7 @@ export type SettingsWindowSection =
   | "standby"
   | "notifications"
   | "shortcuts"
-  | "system"
-  | "support";
+  | "system";
 
 type SidebarGroupId = "island" | "taskbar" | "preferences" | "info";
 
@@ -73,22 +71,12 @@ export const SIDEBAR_SECTIONS: SidebarItemMeta[] = [
   {
     id: "about",
     group: "info",
-    labelId: "Tentang & Berita",
-    labelEn: "About & News",
-    subId: "Info app, pembuat & berita",
-    subEn: "App info, author & news",
-    icon: <Info size={15} strokeWidth={2.2} />,
+    labelId: "Log Pembaruan",
+    labelEn: "Update Log",
+    subId: "Setiap perubahan di versi ini",
+    subEn: "Every change in this build",
+    icon: <History size={15} strokeWidth={2.2} />,
     bgClass: "bg-[#5ac8fa]",
-  },
-  {
-    id: "support",
-    group: "info",
-    labelId: "Dukungan (Support)",
-    labelEn: "Support & Donate",
-    subId: "Saweria, SociaBuzz & QRIS",
-    subEn: "Saweria, SociaBuzz & QRIS",
-    icon: <Heart size={15} strokeWidth={2.2} />,
-    bgClass: "bg-[#ff2d55]",
   },
   {
     id: "tabs",

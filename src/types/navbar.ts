@@ -49,6 +49,7 @@ export interface NavbarConfig {
   blur: number;
   autoHide: boolean;
   autoHideMode: NavbarAutoHideMode;
+  reserveSpace: boolean;
   windowAnimation: NavbarWindowAnimation;
   windowPreviews: boolean;
   magnify: boolean;
@@ -105,6 +106,7 @@ export const DEFAULT_NAVBAR_CONFIG: NavbarConfig = {
   blur: 68,
   autoHide: false,
   autoHideMode: "normal",
+  reserveSpace: true,
   windowAnimation: "genie",
   windowPreviews: true,
   magnify: true,
