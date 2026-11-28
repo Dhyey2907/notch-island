@@ -8,6 +8,13 @@ export interface UpdateLogEntry {
 
 export const UPDATE_LOG: UpdateLogEntry[] = [
   {
+    date: "2026-11-29",
+    title: "Notifications on the island",
+    changes: [
+      "Fixed notifications arriving late or not at all: this build now checks for new ones every 2 seconds.",
+    ],
+  },
+  {
     date: "2026-11-28",
     title: "Fullscreen hiding and pill mode",
     changes: [

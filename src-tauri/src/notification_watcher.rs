@@ -1,6 +1,5 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::time::{Duration, Instant};
 
 const MAX_SEEN_IDS: usize = 2048;
 
@@ -100,60 +99,6 @@ impl SeenNotificationTracker {
     }
 }
 
-/// Prevents self-triggered `wpndatabase.db-wal` writes from causing a feedback loop in fallback mode.
-#[derive(Debug, Default)]
-pub(crate) struct FallbackSyncGuard {
-    last_sync: Option<Instant>,
-    empty_streak: u32,
-    suppress_until: Option<Instant>,
-}
-
-impl FallbackSyncGuard {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    fn cooldown(&self) -> Duration {
-        match self.empty_streak {
-            0 => Duration::from_secs(3),
-            1 => Duration::from_secs(10),
-            _ => Duration::from_secs(30),
-        }
-    }
-
-    pub(crate) fn remaining_wait(&self, now: Instant) -> Option<Duration> {
-        let suppress_rem = self
-            .suppress_until
-            .filter(|&until| now < until)
-            .map(|until| until.duration_since(now));
-        let cooldown_rem = self.last_sync.and_then(|prev| {
-            let elapsed = now.saturating_duration_since(prev);
-            let cd = self.cooldown();
-            (elapsed < cd).then(|| cd - elapsed)
-        });
-        match (suppress_rem, cooldown_rem) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
-    }
-
-    pub(crate) fn can_sync(&self, now: Instant) -> bool {
-        self.remaining_wait(now).is_none()
-    }
-
-    pub(crate) fn record_sync(&mut self, now: Instant, found_new: bool) {
-        self.last_sync = Some(now);
-        self.suppress_until = Some(now + Duration::from_secs(2));
-        if found_new {
-            self.empty_streak = 0;
-        } else {
-            self.empty_streak = self.empty_streak.saturating_add(1);
-        }
-    }
-}
-
 /// Starts the single event-driven Windows notification watcher thread.
 pub fn start_notification_watcher(app: tauri::AppHandle) {
     if WATCHER_STARTED.swap(true, Ordering::AcqRel) {
@@ -197,7 +142,6 @@ pub fn notify_access_changed() {
 #[cfg(windows)]
 mod win_impl {
     use super::*;
-    use std::os::windows::ffi::OsStrExt;
     use std::sync::{Arc, Mutex};
     use tauri::Emitter;
     use windows::core::{HSTRING, PCWSTR};
@@ -209,15 +153,9 @@ mod win_impl {
         NotificationKinds, UserNotification, UserNotificationChangedEventArgs,
         UserNotificationChangedKind,
     };
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
-    use windows::Win32::Storage::FileSystem::{
-        FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification,
-        FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
-    };
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::Com::COINIT_MULTITHREADED;
-    use windows::Win32::System::Threading::{
-        CreateEventW, WaitForMultipleObjects, WaitForSingleObject, INFINITE,
-    };
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
 
     struct HandleGuard(HANDLE);
     impl Drop for HandleGuard {
@@ -301,26 +239,27 @@ mod win_impl {
         else {
             return false;
         };
-        let mut current_ids = HashSet::new();
-        let mut payloads_by_id = Vec::new();
+        let mut by_id = std::collections::BTreeMap::new();
         for notif in notifs {
             if let Ok(id) = notif.Id() {
-                current_ids.insert(id);
-                payloads_by_id.push((id, extract_payload(&notif)));
+                by_id.insert(id, notif);
             }
         }
-        let newly_added: Vec<u32> = if let Ok(mut guard) = tracker.lock() {
+        let current_ids: HashSet<u32> = by_id.keys().copied().collect();
+        let mut newly_added: Vec<u32> = if let Ok(mut guard) = tracker.lock() {
             guard.sync_current(&current_ids)
         } else {
             return false;
         };
-        if newly_added.is_empty() {
-            return false;
-        }
-        let new_set: HashSet<u32> = newly_added.into_iter().collect();
+        // Oldest first, so the newest one is what stays on the island
+        newly_added.sort_unstable();
         let mut emitted = false;
-        for (id, payload) in payloads_by_id {
-            if new_set.contains(&id) && is_meaningful_payload(&payload) {
+        for id in newly_added {
+            let Some(notif) = by_id.get(&id) else {
+                continue;
+            };
+            let payload = extract_payload(notif);
+            if is_meaningful_payload(&payload) {
                 let _ = app.emit("real-notif", payload);
                 emitted = true;
             }
@@ -328,110 +267,28 @@ mod win_impl {
         emitted
     }
 
-    fn open_wpn_dir_watch() -> Option<HANDLE> {
-        let local_app_data = std::env::var_os("LOCALAPPDATA")?;
-        let notif_dir = std::path::PathBuf::from(local_app_data)
-            .join("Microsoft")
-            .join("Windows")
-            .join("Notifications");
-        if !notif_dir.is_dir() {
-            return None;
-        }
-        let wide: Vec<u16> = notif_dir
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let handle = unsafe {
-            FindFirstChangeNotificationW(
-                PCWSTR(wide.as_ptr()),
-                false,
-                FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE,
-            )
-            .ok()?
-        };
-        if handle.is_invalid() || handle.0.is_null() {
-            None
-        } else {
-            Some(handle)
-        }
-    }
+    /// Unpackaged builds get no live notification events from Windows, and watching the
+    /// notification database misses writes until much later, so ask every couple of seconds.
+    const POLL_MS: u32 = 2_000;
 
-    fn run_passive_file_fallback(
+    fn run_polling_fallback(
         app: &tauri::AppHandle,
         listener: &UserNotificationListener,
         tracker: &Arc<Mutex<SeenNotificationTracker>>,
         wake_event: HANDLE,
     ) {
-        let mut guard = FallbackSyncGuard::new();
-        let Some(dir_handle) = open_wpn_dir_watch() else {
-            loop {
-                unsafe {
-                    let _ = WaitForSingleObject(wake_event, 30_000);
-                }
-                if ACCESS_RECHECK_REQUESTED.swap(false, Ordering::AcqRel) {
-                    if let Ok(status) = listener.GetAccessStatus() {
-                        if status != UserNotificationListenerAccessStatus::Allowed {
-                            return;
-                        }
-                    }
-                }
-                let _ = sync_toasts_diff(app, listener, tracker);
-            }
-        };
-
-        let handles = [wake_event, dir_handle];
-        let mut pending_sync = false;
         loop {
-            let wait_ms = if pending_sync {
-                guard
-                    .remaining_wait(Instant::now())
-                    .map(|d| d.as_millis().clamp(50, 60_000) as u32)
-                    .unwrap_or(0)
-            } else {
-                INFINITE
-            };
-            let wait_res = unsafe { WaitForMultipleObjects(&handles, false, wait_ms) };
-            if wait_res == WAIT_OBJECT_0 {
-                if ACCESS_RECHECK_REQUESTED.swap(false, Ordering::AcqRel) {
-                    if let Ok(status) = listener.GetAccessStatus() {
-                        if status != UserNotificationListenerAccessStatus::Allowed {
-                            break;
-                        }
+            unsafe {
+                let _ = WaitForSingleObject(wake_event, POLL_MS);
+            }
+            if ACCESS_RECHECK_REQUESTED.swap(false, Ordering::AcqRel) {
+                if let Ok(status) = listener.GetAccessStatus() {
+                    if status != UserNotificationListenerAccessStatus::Allowed {
+                        return;
                     }
                 }
-                continue;
             }
-            if wait_res.0 == WAIT_OBJECT_0.0 + 1 {
-                unsafe {
-                    let _ = FindNextChangeNotification(dir_handle);
-                }
-                pending_sync = true;
-            }
-            if wait_res.0 == WAIT_OBJECT_0.0 + 1 || wait_res == WAIT_TIMEOUT {
-                if pending_sync && guard.can_sync(Instant::now()) {
-                    pending_sync = false;
-                    std::thread::sleep(Duration::from_millis(150));
-                    let found_new = sync_toasts_diff(app, listener, tracker);
-                    guard.record_sync(Instant::now(), found_new);
-
-                    // Drain self-triggered WAL update notifications produced by GetNotificationsAsync.
-                    std::thread::sleep(Duration::from_millis(350));
-                    if unsafe { WaitForSingleObject(dir_handle, 0) } == WAIT_OBJECT_0 {
-                        unsafe {
-                            let _ = FindNextChangeNotification(dir_handle);
-                        }
-                    }
-                } else if wait_res != WAIT_TIMEOUT && wait_res.0 != WAIT_OBJECT_0.0 + 1 {
-                    std::thread::sleep(Duration::from_secs(5));
-                }
-            } else {
-                std::thread::sleep(Duration::from_secs(5));
-            }
-        }
-
-        unsafe {
-            let _ = FindCloseChangeNotification(dir_handle);
+            let _ = sync_toasts_diff(app, listener, tracker);
         }
     }
 
@@ -537,7 +394,7 @@ mod win_impl {
                 }
                 Err(_) => {
                     seed_existing_toasts(&listener, &tracker);
-                    run_passive_file_fallback(&app, &listener, &tracker, wake_event);
+                    run_polling_fallback(&app, &listener, &tracker, wake_event);
                 }
             }
         }
@@ -612,44 +469,5 @@ mod tests {
         assert_eq!(added, vec![9999]);
         assert_eq!(tracker.len(), 1);
         assert!(tracker.contains(9999));
-    }
-
-    #[test]
-    fn fallback_sync_guard_suppresses_self_write_and_backs_off_on_empty_syncs() {
-        let mut guard = FallbackSyncGuard::new();
-        let t0 = Instant::now();
-        assert!(guard.can_sync(t0));
-        assert_eq!(guard.remaining_wait(t0), None);
-
-        guard.record_sync(t0, false);
-        // Self-write suppression window (2s) + streak-1 cooldown (10s)
-        assert!(!guard.can_sync(t0 + Duration::from_secs(1)));
-        assert_eq!(
-            guard.remaining_wait(t0 + Duration::from_secs(1)),
-            Some(Duration::from_secs(9))
-        );
-        assert!(!guard.can_sync(t0 + Duration::from_secs(5)));
-        assert!(guard.can_sync(t0 + Duration::from_secs(10)));
-        assert_eq!(guard.remaining_wait(t0 + Duration::from_secs(10)), None);
-
-        // Second consecutive empty sync backs off further to 30s
-        let t1 = t0 + Duration::from_secs(10);
-        guard.record_sync(t1, false);
-        assert!(!guard.can_sync(t1 + Duration::from_secs(20)));
-        assert_eq!(
-            guard.remaining_wait(t1 + Duration::from_secs(20)),
-            Some(Duration::from_secs(10))
-        );
-        assert!(guard.can_sync(t1 + Duration::from_secs(30)));
-
-        // Real new notification resets cooldown back to 3s base (after 2s self-write suppress)
-        let t2 = t1 + Duration::from_secs(30);
-        guard.record_sync(t2, true);
-        assert!(!guard.can_sync(t2 + Duration::from_secs(2)));
-        assert_eq!(
-            guard.remaining_wait(t2 + Duration::from_secs(2)),
-            Some(Duration::from_secs(1))
-        );
-        assert!(guard.can_sync(t2 + Duration::from_secs(3)));
     }
 }
