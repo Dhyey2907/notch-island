@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU16, AtomicU8, Ordering};
 use std::sync::OnceLock;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -18,6 +18,8 @@ use crate::taskbar_safety::{
 };
 
 static HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
+/// Number keys currently held with Win, so key repeat does not re-trigger a launch.
+static DIGITS_HELD: AtomicU16 = AtomicU16::new(0);
 static WIN_KEY_MASK: AtomicU8 = AtomicU8::new(0);
 static WIN_KEY_INTERRUPTED: AtomicBool = AtomicBool::new(false);
 static HOTKEY_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
@@ -104,6 +106,7 @@ struct HotkeyFlags {
     use_gili_notif_cal: bool,
     use_gili_volume_output: bool,
     taskbar_hidden: bool,
+    navbar_active: bool,
 }
 
 impl HotkeyFlags {
@@ -116,6 +119,7 @@ impl HotkeyFlags {
             use_gili_notif_cal: USE_GILI_NOTIF_CAL.load(Ordering::SeqCst),
             use_gili_volume_output: USE_GILI_VOLUME_OUTPUT.load(Ordering::SeqCst),
             taskbar_hidden: crate::taskbar_manager::get_windows_taskbar_hidden(),
+            navbar_active: crate::navbar_window::is_navbar_enabled(),
         }
     }
 }
@@ -132,6 +136,11 @@ enum HotkeyAction {
     },
     ToggleGiliTray,
     ToggleNativeTrayOverflow,
+    /// Win + 1..9, 0: open the app in that taskbar position (Shift: new window).
+    LaunchTaskbarApp {
+        index: u8,
+        new_window: bool,
+    },
 }
 
 impl HotkeyAction {
@@ -143,6 +152,7 @@ impl HotkeyAction {
                 | Self::OpenFlyout { .. }
                 | Self::ToggleGiliTray
                 | Self::ToggleNativeTrayOverflow
+                | Self::LaunchTaskbarApp { .. }
         )
     }
 }
@@ -210,6 +220,14 @@ fn evaluate_hotkey_event(
         if is_down {
             state.win_key_interrupted = true;
             let no_extra_mods = !mods.ctrl && !mods.alt && !mods.shift;
+
+            // Win + number row (top row only, like Windows): 1 is the first app, 0 the tenth
+            if (0x30..=0x39).contains(&vk) && !mods.ctrl && !mods.alt && flags.navbar_active {
+                return HotkeyAction::LaunchTaskbarApp {
+                    index: ((vk - 0x30 + 9) % 10) as u8,
+                    new_window: mods.shift,
+                };
+            }
 
             // Win + S (Cari)
             if vk == VK_S_CODE && no_extra_mods {
@@ -280,6 +298,9 @@ unsafe extern "system" fn low_level_keyboard_proc(
     let vk = kbd.vkCode;
     let msg = wparam.0 as u32;
     let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+    if !is_down && (0x30..=0x39).contains(&vk) {
+        DIGITS_HELD.fetch_and(!(1u16 << (vk - 0x30)), Ordering::SeqCst);
+    }
     let is_win_key = vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32;
     let win_mask_now = WIN_KEY_MASK.load(Ordering::SeqCst);
     let win_down_now = win_mask_now != 0;
@@ -355,6 +376,19 @@ unsafe extern "system" fn low_level_keyboard_proc(
                 );
                 log_taskbar_event("tray_tersembunyi", "hotkey_trigger", "ok", None);
             });
+            return LRESULT(1);
+        }
+        HotkeyAction::LaunchTaskbarApp { index, new_window } => {
+            inject_neutral_key();
+            let bit = 1u16 << (vk - 0x30);
+            if DIGITS_HELD.fetch_or(bit, Ordering::SeqCst) & bit == 0 {
+                std::thread::spawn(move || {
+                    if let Some(app) = HOTKEY_APP_HANDLE.get() {
+                        use tauri::Emitter;
+                        let _ = app.emit_to("navbar", "gili-launch-taskbar-app", (index, new_window));
+                    }
+                });
+            }
             return LRESULT(1);
         }
         HotkeyAction::PassThrough => {}
@@ -509,6 +543,7 @@ mod tests {
             use_gili_notif_cal: enabled,
             use_gili_volume_output: enabled,
             taskbar_hidden: false,
+            navbar_active: false,
         }
     }
 

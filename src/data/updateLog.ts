@@ -9,6 +9,21 @@ export interface UpdateLogEntry {
 export const UPDATE_LOG: UpdateLogEntry[] = [
   {
     date: "2026-11-28",
+    title: "Fullscreen hiding and pill mode",
+    changes: [
+      "The island hides while a fullscreen app, video or F11 browser covers the screen.",
+      "Double-tap the island to turn it into a pill that opens on hover. Double-tap again to keep it open; Esc or right-click returns to normal.",
+    ],
+  },
+  {
+    date: "2026-11-28",
+    title: "Win + number opens apps",
+    changes: [
+      "Win + 1 to 9 and 0 opens the app in that position on Gili's taskbar; add Shift for a new window.",
+    ],
+  },
+  {
+    date: "2026-11-28",
     title: "Apps fit the taskbar",
     changes: [
       "New setting under Taskbar > Behavior: Fit Apps to Taskbar (on by default), so maximized apps no longer go behind the dock.",

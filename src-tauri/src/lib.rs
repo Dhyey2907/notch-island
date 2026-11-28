@@ -5377,6 +5377,7 @@ pub fn run() {
                 let mut time_since_left_main = std::time::Instant::now();
                 let mut click_outside_main_emitted = false;
                 let mut loop_count: u32 = 0;
+                let mut notch_fullscreen: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
                 let mut last_is_browser = false;
                 let mut browser_false_count: u32 = 0;
                 let mut last_is_maximized = false;
@@ -5487,6 +5488,20 @@ pub fn run() {
                             }
                         }
                         miniplayer_window::check_fullscreen_and_autohide(&app_handle_poll);
+
+                        // The island hides while a fullscreen app (F11 browser, video, game) covers its screen.
+                        // Re-sent now and then so a window that loaded late still learns the state.
+                        let resend = loop_count.is_multiple_of(75);
+                        for (label, notch) in app_handle_poll.webview_windows() {
+                            if label != "main" && !label.starts_with("notch_secondary_") {
+                                continue;
+                            }
+                            let covered = navbar_window::is_fullscreen_app_covering_navbar(&notch);
+                            if notch_fullscreen.insert(label.clone(), covered) != Some(covered) || resend {
+                                use tauri::Emitter;
+                                let _ = app_handle_poll.emit_to(label.as_str(), "notch-fullscreen-state", covered);
+                            }
+                        }
                     }
 
                     let mut pt = POINT { x: 0, y: 0 };

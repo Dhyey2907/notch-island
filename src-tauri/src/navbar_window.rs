@@ -754,7 +754,7 @@ fn is_popup_menu_active() -> bool {
 
 /// Checks if the current foreground window is a true fullscreen application (game, video player, F11 browser)
 /// on the same monitor as the navbar window.
-fn is_fullscreen_app_covering_navbar(navbar_win: &tauri::WebviewWindow) -> bool {
+pub(crate) fn is_fullscreen_app_covering_navbar(navbar_win: &tauri::WebviewWindow) -> bool {
     let nav_hwnd = match navbar_win.hwnd() {
         Ok(h) => HWND(h.0),
         Err(_) => return false,

@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -558,6 +559,32 @@ export const PinnedAppsGroup: React.FC<PinnedAppsGroupProps> = ({
     extraPinnedApps,
     isVertical,
   };
+
+  // Win + 1..9, 0 (caught by the Rust keyboard hook) opens the app in that dock position
+  const launchByNumberRef = useRef<(index: number, newWindow: boolean) => void>(() => {});
+  launchByNumberRef.current = (index, newWindow) => {
+    const app = liveApps[index];
+    if (app) onAppClick?.(app, newWindow, getAppAnchorRect(app.id));
+  };
+
+  useEffect(() => {
+    if (isPreview) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    getCurrentWindow()
+      .listen<[number, boolean]>("gili-launch-taskbar-app", (event) => {
+        launchByNumberRef.current(event.payload[0], event.payload[1]);
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [isPreview]);
 
   const applyDraggedButtonTransform = () => {
     const drag = dragSessionRef.current;

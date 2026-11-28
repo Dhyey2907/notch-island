@@ -542,6 +542,15 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
   const isExpandedRef = useRef(false);
   useEffect(() => { isExpandedRef.current = isExpanded; }, [isExpanded]);
   const [isHidden, setIsHidden] = useState(false);
+  const [isFullscreenApp, setIsFullscreenApp] = useState(false);
+  // Double-tap modes: "pill" shrinks the island and opens on hover; "pinned" keeps the panel open.
+  const [pillMode, setPillMode] = useState<"normal" | "pill" | "pinned">(() =>
+    localStorage.getItem("island_pill_mode") === "1" ? "pill" : "normal"
+  );
+  const pinnedOpenRef = useRef(false);
+  pinnedOpenRef.current = pillMode === "pinned";
+  /** Stops the island reopening under a resting cursor right after it turned into a pill. */
+  const holdHoverOpenRef = useRef(false);
   const [isVolumeMixer, setIsVolumeMixer] = useState(false);
   useEffect(() => { isVolumeMixerRef.current = isVolumeMixer; }, [isVolumeMixer]);
   const [networkPing, setNetworkPing] = useState<number | null>(null);
@@ -1829,6 +1838,51 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
   }, [currentTab, availableTabs]);
   const canLoopTabs = currentTabIndex >= 0 && availableTabs.length > 1;
 
+  useEffect(() => {
+    localStorage.setItem("island_pill_mode", pillMode === "normal" ? "0" : "1");
+  }, [pillMode]);
+
+  // Closing a pinned panel (Esc, right-click, tray) goes back to the normal island.
+  const hadPinnedPanelRef = useRef(false);
+  useEffect(() => {
+    if (pillMode !== "pinned") {
+      hadPinnedPanelRef.current = false;
+    } else if (currentTab !== null) {
+      hadPinnedPanelRef.current = true;
+    } else if (hadPinnedPanelRef.current) {
+      setPillMode("normal");
+    }
+  }, [pillMode, currentTab]);
+
+  useEffect(() => {
+    const unlisten = listenWindow<boolean>("notch-fullscreen-state", (event) => {
+      setIsFullscreenApp(Boolean(event.payload));
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, [listenWindow]);
+
+  const handleIslandDoubleTap = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    // Leave controls and text fields alone
+    if (target.closest("button, input, textarea, select, a, [role='slider'], [role='switch'], [contenteditable='true'], [data-no-swipe]")) {
+      return;
+    }
+    if (pillMode === "pill") {
+      setPillMode("pinned");
+      cancelCollapseTimer();
+      if (currentTabRef.current === null) {
+        openLastOrPreferredTabRef.current(undefined, { bypassCloseGrace: true });
+      }
+    } else {
+      holdHoverOpenRef.current = true;
+      pinnedOpenRef.current = false;
+      setPillMode("pill");
+      handleCloseImmediate();
+    }
+  };
+
   const lastActiveTabRef = useRef<ExpandedTab>((() => {
     try {
       const saved = localStorage.getItem("island_last_active_tab");
@@ -2051,7 +2105,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
   };
 
   const handleCompactHoverTrigger = () => {
-    if (!isCursorInsideNotchRef.current) return;
+    if (!isCursorInsideNotchRef.current || holdHoverOpenRef.current) return;
     openLastOrPreferredTab();
   };
 
@@ -2094,6 +2148,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
   const startCollapseTimer = (_delayMs: number = 0) => {
     cancelCollapseTimer();
     cancelCompactHoverTimer();
+    if (pinnedOpenRef.current) return;
     if (isCursorInsideNotchRef.current || isSwitchingTabRef.current || isShortcutPinnedRef.current) return;
 
     const pillEl = notchPillRef.current;
@@ -2147,6 +2202,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
             : Math.max(_delayMs, 280);
 
       collapseTimerRef.current = window.setTimeout(async () => {
+        if (pinnedOpenRef.current) return;
         if (isCursorInsideNotchRef.current || isSwitchingTabRef.current || isShortcutPinnedRef.current) return;
         if (optCloseDelayRef.current === -1) return;
 
@@ -3481,6 +3537,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
 
     const unlistenClickOutside = listenWindow("click-outside", () => {
       if (
+        pinnedOpenRef.current ||
         isSwitchingTabRef.current ||
         isShelfDraggingRef.current ||
         isSettingsPreviewPinnedRef.current ||
@@ -3500,6 +3557,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
 
     const unlistenMouseLeave = listenWindow("notch-mouse-leave", () => {
       cancelCompactHoverTimer();
+      holdHoverOpenRef.current = false;
       isCursorInsideNotchRef.current = false;
       setIsDragOver(false);
       if (isSwitchingTabRef.current || isShelfDraggingRef.current || isShortcutPinnedRef.current) return;
@@ -3514,7 +3572,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     });
 
     const handleGlobalPointerDown = (e: MouseEvent | PointerEvent) => {
-      if (isSwitchingTabRef.current || isShelfDraggingRef.current) return;
+      if (pinnedOpenRef.current || isSwitchingTabRef.current || isShelfDraggingRef.current) return;
       const notchElement = document.getElementById("notch-pill");
       if (notchElement) {
         const rect = notchElement.getBoundingClientRect();
@@ -5358,7 +5416,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     else variant = "notif";
   } else if (pomodoro.completeAlert && isPomodoroTabEnabled) {
     variant = "pomo_complete_alert";
-  } else if (optAutoCompact && (optAutoCompactMode === "maximized" ? isMaximizedActive : isBrowserActive)) {
+  } else if (pillMode !== "normal" || (optAutoCompact && (optAutoCompactMode === "maximized" ? isMaximizedActive : isBrowserActive))) {
     variant = "compact";
   } else if (isPomodoroTabEnabled && pomodoro.isRunning && pomodoro.settings.showIdleTimer) {
     variant = "pomo_idle";
@@ -5366,7 +5424,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
     variant = (showLyrics && !isMiniPlayerOpen) ? "lyrics_idle" : "media";
   }
 
-  if (isHidden) {
+  if (isHidden || isFullscreenApp) {
     variant = "hidden";
   }
 
@@ -6020,6 +6078,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
             startCompactHoverTimer(80);
           }
         }}
+        onDoubleClick={handleIslandDoubleTap}
         onMouseEnter={() => {
           if (isCloseGraceActive()) {
             return;
@@ -6098,6 +6157,7 @@ export default function App({ isSecondaryWindow = false }: { isSecondaryWindow?:
         }}
         onMouseLeave={() => {
           cancelCompactHoverTimer();
+          holdHoverOpenRef.current = false;
           if (isSwitchingTabRef.current) return;
           isCursorInsideNotchRef.current = false;
           if (notif) {
