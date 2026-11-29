@@ -806,8 +806,15 @@ pub(crate) fn is_fullscreen_app_covering_navbar(navbar_win: &tauri::WebviewWindo
         let mon = mon_info.rcMonitor;
         let style = GetWindowLongW(fg, GWL_STYLE) as u32;
         let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
+        // Real fullscreen (F11, video, game) drops the title bar. A normal window that is merely
+        // as big as the screen keeps it and must not hide Gili. Store apps keep the frame style
+        // even in fullscreen, so for them "not maximized" still counts.
+        let mut class_buf = [0u16; 64];
+        let class_len = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(fg, &mut class_buf);
+        let is_store_app_frame = String::from_utf16_lossy(&class_buf[..class_len.max(0) as usize])
+            == "ApplicationFrameWindow";
         let is_maximized = (style & WS_MAXIMIZE.0) != 0;
-        let is_fullscreen_style = !has_caption || !is_maximized;
+        let is_fullscreen_style = !has_caption || (is_store_app_frame && !is_maximized);
 
         let covers_full_monitor = win_rect.left <= mon.left + 2
             && win_rect.top <= mon.top + 2

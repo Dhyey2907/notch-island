@@ -9,6 +9,13 @@ export interface UpdateLogEntry {
 export const UPDATE_LOG: UpdateLogEntry[] = [
   {
     date: "2026-11-29",
+    title: "Dock and island no longer vanish",
+    changes: [
+      "A normal window that is as big as the screen no longer counts as fullscreen, so the taskbar and island stay visible. F11, videos and games still hide them.",
+    ],
+  },
+  {
+    date: "2026-11-29",
     title: "Notifications on the island",
     changes: [
       "Fixed notifications arriving late or not at all: this build now checks for new ones every 2 seconds.",
